@@ -18,6 +18,25 @@ class SplitTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 validate_ranges(28, [(0, 10), (cut, 28)], 2)
 
+    def test_uneven_layers(self):
+        # Taking the first two layers would strand the smallest device.
+        self.assertEqual(memory_ranges(0, [2, 1, 7, 1], [4, 2, 10]),
+                         [(0, 1), (1, 2), (2, 4)])
+
+    def test_reserve_boundary(self):
+        self.assertEqual(memory_ranges(5, [80], [100]), [(0, 1)])
+        with self.assertRaises(ValueError):
+            memory_ranges(5, [81], [100])
+
+    def test_invalid_costs(self):
+        for shared, costs in [(-1, [1]), (0, [-1]), (0, [True])]:
+            with self.assertRaises(ValueError):
+                memory_ranges(shared, costs, [100])
+
+    def test_readme_plan(self):
+        self.assertEqual(memory_ranges(100, [10] * 28, [800, 300]),
+                         [(0, 25), (25, 28)])
+
     def test_layer_bytes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

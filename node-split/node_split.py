@@ -1,5 +1,6 @@
 """NODE model partitioning and Safetensors shard writer."""
 
+from fractions import Fraction
 import json
 import re
 import shutil
@@ -111,34 +112,42 @@ def memory_ranges(shared, costs, available):
         or any(type(n) is not int or n <= 0 for n in available)
     ):
         raise ValueError("Ungültige Speicherangabe der Rechengeräte.")
-    budgets = [int(n * 0.85) for n in available]
+    if any(type(n) is not int or n < 0 for n in (shared, *costs)):
+        raise ValueError("Memory costs must be non-negative integers.")
 
-    def fit(fraction):
-        ranges, start = [], 0
-        for rank, budget in enumerate(budgets):
-            stop, size = start, shared
-            limit = len(costs) - (len(budgets) - rank - 1)
-            while stop < limit and size + costs[stop] <= budget * fraction:
-                size += costs[stop]
-                stop += 1
-            if stop == start:
-                return None
-            ranges.append((start, stop))
-            start = stop
-        return ranges if start == len(costs) else None
+    # For each reachable prefix keep its lowest peak utilization. Future
+    # ranks depend only on the prefix length, so other plans can be dropped.
+    total = len(costs)
+    best = {0: Fraction(0)}
+    parents = []
+    for rank, free in enumerate(available):
+        budget = free * 85 // 100
+        remaining = len(available) - rank - 1
+        peaks, cuts = {}, {}
+        for start, peak in best.items():
+            size = shared
+            for stop in range(start + 1, total - remaining + 1):
+                size += costs[stop - 1]
+                if size > budget:
+                    break
+                if remaining == 0 and stop != total:
+                    continue
+                candidate = max(peak, Fraction(size, free))
+                if stop not in peaks or candidate < peaks[stop]:
+                    peaks[stop] = candidate
+                    cuts[stop] = start
+        parents.append(cuts)
+        best = peaks
 
-    if fit(1) is None:
-        raise ValueError(
-            "Der freie Arbeitsspeicher dieser Geräte reicht nicht. Füge mehr Rechengeräte hinzu oder wähle ein kleineres Modell."
-        )
-    lower, upper = 0.0, 1.0
-    for _ in range(50):
-        middle = (lower + upper) / 2
-        if fit(middle) is None:
-            lower = middle
-        else:
-            upper = middle
-    return validate_ranges(len(costs), fit(upper), len(available))
+    if total not in best:
+        raise ValueError("No contiguous split fits the device memory budgets.")
+    ranges = []
+    stop = total
+    for cuts in reversed(parents):
+        start = cuts[stop]
+        ranges.append((start, stop))
+        stop = start
+    return validate_ranges(total, ranges[::-1], len(available))
 
 
 def split(directory, output, total, workers=2, ranges=None):

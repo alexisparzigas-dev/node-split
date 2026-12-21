@@ -1,15 +1,22 @@
 # NODE Split
 
-The Python engine NODE uses to divide a language model across devices.
-It reads Safetensors headers, plans one contiguous range per device and
-writes the corresponding model files. Python 3.9+ and the standard library
-are enough. No model download is needed for the example or tests.
+Split a language model into **one Safetensors shard per device**. NODE Split
+reads the weight headers, plans contiguous ranges and writes local weights
+and configuration files. You can try the planner without model files or a GPU.
+
+**Python 3.9+** · **Standard library only** · [MIT license](LICENSE)
+
+## Quick start
+
+```sh
+git clone https://github.com/alexisparzigas-dev/node-split.git
+cd node-split/node-split
+python3 -m unittest -v
+```
 
 ## Try a memory plan
 
 ```sh
-cd node-split
-python3 -m unittest -v
 python3 - <<'PY'
 from node_split import memory_ranges
 
@@ -18,10 +25,15 @@ print(memory_ranges(shared=100, costs=[10] * 28, available=[800, 300]))
 PY
 ```
 
-The result is `[(0, 25), (25, 28)]`. The first device gets layers 0–24
-and the second gets 25–27. Both hold 100 MiB of shared data. Their estimated
-loads are 350 and 130 MiB. The planner reserves 15% of each device's
-reported free memory and tries to equalize the fraction used.
+The result is `[(0, 25), (25, 28)]`. Each end index is exclusive.
+
+| Device | Free memory | Layers | Estimated load including shared data |
+| --- | ---: | --- | ---: |
+| 0 | 800 MiB | 0–24 | 350 MiB |
+| 1 | 300 MiB | 25–27 | 130 MiB |
+
+The planner reserves 15% of each device’s free memory and minimizes the
+highest fraction used. Each device must receive at least one layer.
 
 ## Write layer shards
 
@@ -54,8 +66,9 @@ unrelated files out of the source directory. Retain the plan for your runtime.
   calling `split` without a plan. It does not check device memory.
 - `memory_ranges(shared, costs, available)` uses estimated per-layer costs.
   For text models the estimate includes cache space and a fixed 450 MB
-  allowance per rank. Actual peak memory varies. The greedy feasibility
-  check can miss valid partitions with uneven layer sizes.
+  allowance per rank. Actual peak memory varies. Use non-negative integer costs and
+  positive integer capacities in the same unit. Dynamic programming finds
+  an optimal split for the given device order, even with uneven layers.
 - `balanced_ranges(shared, costs, available, scores, latencies, thermals, low_power, parallel=False)`
   takes one entry per device in the same order. Supply positive relative
   throughput scores, latency in milliseconds, thermal levels 0–3 and power-saving
@@ -70,4 +83,11 @@ This release covers offline partitioning for the model layouts handled in
 [node_split.py](node-split/node_split.py). It excludes the app, networking,
 inference runtime and model weights. Tests use synthetic tensors.
 
-[MIT license](node-split/LICENSE) for the engine and tests. Model licenses apply separately.
+## Contributing
+
+Run the quick-start tests before opening a pull request. For planner bugs,
+include costs, available memory in device order and the expected ranges.
+Use synthetic tensors for writer tests. Keep model weights and private
+configuration files out of issues and commits.
+
+Model licenses apply separately.
